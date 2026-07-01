@@ -6,4 +6,5 @@ src/Tag/exp
 ESP32-DWM3000 UWB Indoor Tracker.code-workspace
 .venv/
 __pycache__/
+**/__pycache__/
 *.pyc
