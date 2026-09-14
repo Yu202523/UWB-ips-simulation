@@ -3,9 +3,9 @@
 #include <WiFiClient.h>
 
 // WiFi Configuration
-const char *ssid = "Sxxxxxxxx";
-const char *password = "cxxxxxxxx";
-const char *host = "192.168.xxx.xx"; // Your PC's IP address
+const char *ssid = "CCLAB";
+const char *password = "CClab237#";
+const char *host = "192.168.1.87"; // Your PC's IP address
 const int port = 7007;             // Choose a port number
 WiFiClient client;
 bool wifiConnected = false;
@@ -116,6 +116,9 @@ static int rx_status;
 static int tx_status;
 static int current_anchor_index = 0; // Index into anchors array
 static int curr_stage = 0;
+// Do not wait forever when an Anchor response/report packet is lost.
+static unsigned long stage_start_ms = 0;
+const unsigned long UWB_RESPONSE_TIMEOUT_MS = 300;
 
 // Anchor data structure
 struct AnchorData
@@ -251,6 +254,7 @@ public:
     static void delayedTX();
     static void standardTX();
     static void standardRX();
+    static void forceTRXOff();
     static void TXInstantRX();
 
     // DWM3000 Firmware Interaction
@@ -1087,6 +1091,12 @@ void DWM3000Class::standardRX()
     writeFastCommand(0x02);
 }
 
+void DWM3000Class::forceTRXOff()
+{
+    // CMD_TXRXOFF: leave a pending RX/TX state before starting a new ranging round.
+    writeFastCommand(0x00);
+}
+
 void DWM3000Class::TXInstantRX()
 {
     writeFastCommand(0x0C);
@@ -1438,6 +1448,7 @@ void loop()
         DWM3000.setDestinationID(currentAnchorId);
         DWM3000.ds_sendFrame(1);    // Sends "Poll" (Stage 1)
         currentAnchor->tx = DWM3000.readTXTimestamp(); // Saves T1 (Time Sent)
+        stage_start_ms = millis();
         curr_stage = 1; // Move to wait for response
         break;
 
@@ -1474,8 +1485,20 @@ void loop()
             {
                 Serial.print("[ERROR] Receiver Error from Anchor ");
                 Serial.println(currentAnchorId);
+                DWM3000.forceTRXOff();
                 DWM3000.clearSystemStatus();
+                switchToNextAnchor();
+                curr_stage = 0;
             }
+        }
+        else if (millis() - stage_start_ms > UWB_RESPONSE_TIMEOUT_MS)
+        {
+            Serial.print("[TIMEOUT] No response from Anchor ");
+            Serial.println(currentAnchorId);
+            DWM3000.forceTRXOff();
+            DWM3000.clearSystemStatus();
+            switchToNextAnchor();
+            curr_stage = 0;
         }
         break;
 
@@ -1486,6 +1509,7 @@ void loop()
         currentAnchor->tx = DWM3000.readTXTimestamp();  // Reads T5 (Time Final Sent)
         currentAnchor->t_replyA = currentAnchor->tx - currentAnchor->rx;    // Calculate Tag's Reply Time: (Time Final Sent - Time Response Arrived)
 
+        stage_start_ms = millis();
         curr_stage = 3; // Move to wait for Report
         break;
 
@@ -1511,8 +1535,20 @@ void loop()
             {
                 Serial.print("[ERROR] Receiver Error from Anchor ");
                 Serial.println(currentAnchorId);
+                DWM3000.forceTRXOff();
                 DWM3000.clearSystemStatus();
+                switchToNextAnchor();
+                curr_stage = 0;
             }
+        }
+        else if (millis() - stage_start_ms > UWB_RESPONSE_TIMEOUT_MS)
+        {
+            Serial.print("[TIMEOUT] No report from Anchor ");
+            Serial.println(currentAnchorId);
+            DWM3000.forceTRXOff();
+            DWM3000.clearSystemStatus();
+            switchToNextAnchor();
+            curr_stage = 0;
         }
         break;
 

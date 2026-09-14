@@ -199,6 +199,7 @@ public:
   static void delayedTX();
   static void standardTX();
   static void standardRX();
+  static void forceTRXOff();
   static void TXInstantRX();
 
   // DWM3000 Firmware Interaction
@@ -1239,7 +1240,15 @@ void DWM3000Class::standardRX()
 }
 
 /*
- Performs a TX operation and instantly switches to Receiver mode
+  Stops an in-progress TX/RX operation before re-arming the receiver.
+*/
+void DWM3000Class::forceTRXOff()
+{
+  DWM3000Class::writeFastCommand(0x00); // CMD_TXRXOFF
+}
+
+/*
+  Performs a TX operation and instantly switches to Receiver mode
 */
 void DWM3000Class::TXInstantRX()
 {
@@ -1693,8 +1702,35 @@ int DWM3000Class::checkForDevID()
 void resetRadio()
 {
   Serial.println("[INFO] Performing radio reset...");
+  DWM3000.forceTRXOff();
+  DWM3000.hardReset();
+  delay(200);
+
+  if (!DWM3000.checkSPI())
+  {
+    Serial.println("[ERROR] Radio reset failed: SPI unavailable");
+    return;
+  }
+
+  if (!DWM3000.checkForIDLE())
+  {
+    Serial.println("[ERROR] Radio reset failed: DWM3000 is not idle");
+    return;
+  }
+
   DWM3000.softReset();
-  delay(100);
+  delay(200);
+
+  if (!DWM3000.checkForIDLE())
+  {
+    Serial.println("[ERROR] Radio reset failed after soft reset");
+    return;
+  }
+
+  DWM3000.init();
+  DWM3000.setupGPIO();
+  DWM3000.setTXAntennaDelay(16350);
+  DWM3000.setSenderID(ANCHOR_ID);
   DWM3000.clearSystemStatus();
   DWM3000.configureAsTX();
   DWM3000.standardRX();
@@ -1769,7 +1805,6 @@ void loop()
   case 0: // Await ranging
     t_roundB = 0;
     t_replyB = 0;
-    last_ranging_time = millis(); // Reset timeout timer
 
     if (rx_status = DWM3000.receivedFrameSucc())  // Check Poll Received
     {
@@ -1807,19 +1842,10 @@ void loop()
       else
       {
         Serial.println("[ERROR] Receiver Error occurred!");
+        DWM3000.forceTRXOff();
         DWM3000.clearSystemStatus();
+        DWM3000.standardRX();
       }
-    }
-    else if (millis() - last_ranging_time > RESPONSE_TIMEOUT_MS)
-    {
-      Serial.println("[WARNING] Timeout waiting for ranging request");
-      if (++retry_count > MAX_RETRIES)
-      {
-        Serial.println("[ERROR] Max retries reached, resetting radio");
-        resetRadio();
-        retry_count = 0;
-      }
-      DWM3000.standardRX(); // Reset to listening mode
     }
     break;
 
@@ -1863,7 +1889,10 @@ void loop()
       else
       {
         Serial.println("[ERROR] Receiver Error occurred!");
+        DWM3000.forceTRXOff();
         DWM3000.clearSystemStatus();
+        curr_stage = 0;
+        DWM3000.standardRX();
       }
     }
     else if (millis() - last_ranging_time > RESPONSE_TIMEOUT_MS)
@@ -1874,6 +1903,10 @@ void loop()
         Serial.println("[ERROR] Max retries reached, resetting radio");
         resetRadio();
         retry_count = 0;
+      }
+      else
+      {
+        DWM3000.forceTRXOff();
       }
       curr_stage = 0;
       DWM3000.standardRX();
